@@ -1,6 +1,6 @@
 import pytest
 
-from dvc.parsing import DataResolver, MatrixDefinition
+from dvc.parsing import DataResolver, MatrixDefinition, ResolveError
 
 MATRIX_DATA = {
     "os": ["win", "linux"],
@@ -91,3 +91,78 @@ def test_matrix_key_present(tmp_dir, dvc, matrix):
         "build@linux-3.8-dict1-list0": {"cmd": "echo linux-3.8-dict1-list0"},
         "build@linux-3.8-dict1-list1": {"cmd": "echo linux-3.8-dict1-list1"},
     }
+
+
+def test_matrix_custom_name(tmp_dir, dvc):
+    resolver = DataResolver(dvc, tmp_dir.fs_path, {})
+    data = {
+        "matrix": {
+            "dataset": [
+                {
+                    "key": "fcd",
+                }
+            ],
+            "model": [
+                {
+                    "key": "ffdn",
+                }
+            ],
+        },
+        "name": "${item.model.key}_${item.dataset.key}",
+        "cmd": "echo ${item.dataset.key} ${item.model.key}",
+    }
+
+    definition = MatrixDefinition(resolver, resolver.context, "inference", data)
+
+    assert definition.get_generated_names() == ["inference@ffdn_fcd"]
+    assert definition.resolve_all() == {
+        "inference@ffdn_fcd": {
+            "cmd": "echo fcd ffdn",
+        }
+    }
+
+
+def test_matrix_custom_name_resolver(tmp_dir, dvc):
+    data = {
+        "stages": {
+            "inference": {
+                "matrix": {
+                    "dataset": [
+                        {
+                            "key": "fcd",
+                        }
+                    ],
+                    "model": [
+                        {
+                            "key": "ffdn",
+                        }
+                    ],
+                },
+                "name": "${item.model.key}_${item.dataset.key}",
+                "cmd": "echo ${item.model.key}",
+            }
+        }
+    }
+
+    resolver = DataResolver(dvc, tmp_dir.fs_path, data)
+
+    assert resolver.get_keys() == ["inference@ffdn_fcd"]
+    assert resolver.resolve_one("inference@ffdn_fcd") == {
+        "inference@ffdn_fcd": {"cmd": "echo ffdn"}
+    }
+
+
+def test_matrix_custom_name_duplicate(tmp_dir, dvc):
+    resolver = DataResolver(dvc, tmp_dir.fs_path, {})
+    data = {
+        "matrix": {
+            "dataset": ["first", "second"],
+        },
+        "name": "duplicate",
+        "cmd": "echo",
+    }
+
+    definition = MatrixDefinition(resolver, resolver.context, "build", data)
+
+    with pytest.raises(ResolveError):
+        definition.resolve_all()

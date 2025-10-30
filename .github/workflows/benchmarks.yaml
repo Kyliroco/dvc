@@ -10,6 +10,36 @@ env:
   PY_COLORS: "1"
 
 jobs:
+  build-wheel:
+    name: Build wheel artifact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11.13'
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Build wheel
+        run: |
+          echo 'PKG = "pip"'>dvc/_build.py
+          uv build --wheel
+
+      - name: Verify wheel installation
+        run: uv pip install dist/*.whl --system
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: dvc-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
   bench:
     name: run benchmarks
     runs-on: ubuntu-latest
