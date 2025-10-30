@@ -1,5 +1,6 @@
 class StageParams:
     PARAM_MD5 = "md5"
+    PARAM_NAME = "name"
     PARAM_CMD = "cmd"
     PARAM_WDIR = "wdir"
     PARAM_DEPS = "deps"

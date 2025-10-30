@@ -16,6 +16,29 @@ permissions:
   contents: read
 
 jobs:
+  build-wheel:
+    name: Build wheel artifact
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - uses: astral-sh/setup-uv@v7
+    - name: Build wheel
+      run: |
+        echo 'PKG = "pip"'>dvc/_build.py
+        uv build --wheel
+    - name: Upload wheel artifact
+      uses: actions/upload-artifact@v5
+      with:
+        name: dvc-wheel
+        path: dist/*.whl
+        if-no-files-found: error
+
   lint:
     timeout-minutes: 10
     runs-on: ${{ matrix.os }}

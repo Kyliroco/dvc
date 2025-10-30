@@ -11,6 +11,7 @@ from dvc.exceptions import DvcException
 from dvc.log import logger
 from dvc.parsing.interpolate import ParseError
 from dvc.utils.objects import cached_property
+from dvc.stage.params import StageParams
 
 from .context import (
     Context,
@@ -518,6 +519,19 @@ class MatrixDefinition:
 
         self._template = definition.copy()
         self.matrix_data = self._template.pop(MATRIX_KWD)
+        self._custom_name_template: Optional[str] = self._template.pop(
+            StageParams.PARAM_NAME, None
+        )
+        if self._custom_name_template is not None:
+            try:
+                check_recursive_parse_errors(self._custom_name_template)
+            except ParseError as exc:
+                format_and_raise(
+                    exc, f"'{self.where}.{self.name}.{StageParams.PARAM_NAME}'", self.relpath
+                )
+
+        self._generated_suffixes: dict[str, str] = {}
+        self._suffix_to_key: dict[str, str] = {}
 
         self.pair = IterationPair()
         self.where = where
@@ -577,19 +591,25 @@ class MatrixDefinition:
         return ret
 
     def has_member(self, key: str) -> bool:
-        return key in self.normalized_iterable
+        resolved_key = self._resolve_iteration_key(key)
+        return resolved_key in self.normalized_iterable
 
     def get_generated_names(self) -> list[str]:
-        return list(map(self._generate_name, self.normalized_iterable))
+        return [self._generate_name(key) for key in self.normalized_iterable]
 
     def _generate_name(self, key: str) -> str:
-        return f"{self.name}{JOIN}{key}"
+        if not self._custom_name_template:
+            return f"{self.name}{JOIN}{key}"
+
+        suffix = self._get_or_create_suffix(key)
+        return f"{self.name}{JOIN}{suffix}"
 
     def resolve_all(self) -> "DictStrAny":
         return join(map(self.resolve_one, self.normalized_iterable))
 
     def resolve_one(self, key: str) -> "DictStrAny":
-        return self._each_iter(key)
+        resolved_key = self._resolve_iteration_key(key)
+        return self._each_iter(resolved_key)
 
     def _each_iter(self, key: str) -> "DictStrAny":
         err_message = f"Could not find '{key}' in matrix group '{self.name}'"
@@ -614,6 +634,86 @@ class MatrixDefinition:
                 return entry.resolve_stage(skip_checks=True)
             except ContextError as exc:
                 format_and_raise(exc, f"stage '{generated}'", self.relpath)
+
+    def _resolve_iteration_key(self, key: str) -> str:
+        if not self._custom_name_template or key in self.normalized_iterable:
+            return key
+
+        if key in self._suffix_to_key:
+            return self._suffix_to_key[key]
+
+        for normalized_key in self.normalized_iterable:
+            if normalized_key in self._generated_suffixes:
+                continue
+            suffix = self._get_or_create_suffix(normalized_key)
+            if suffix == key:
+                return normalized_key
+
+        return key
+
+    def _get_or_create_suffix(self, key: str) -> str:
+        suffix = self._generated_suffixes.get(key)
+        if suffix is not None:
+            return suffix
+
+        suffix = self._render_custom_suffix(key)
+        self._register_suffix(key, suffix)
+        return suffix
+
+    def _render_custom_suffix(self, key: str) -> str:
+        value = self.normalized_iterable[key]
+        temp_dict = {self.pair.key: key, self.pair.value: value}
+        with self.context.set_temporarily(temp_dict, reserve=True):
+            try:
+                resolved = self.context.resolve_str(self._custom_name_template)
+            except (ContextError, ParseError) as exc:
+                format_and_raise(
+                    exc,
+                    f"'{self.where}.{self.name}.{StageParams.PARAM_NAME}'",
+                    self.relpath,
+                )
+
+        allowed_types = (str, int, float, bool)
+        if not isinstance(resolved, allowed_types):
+            format_and_raise(
+                ResolveError(
+                    "matrix stage name must resolve to a string or primitive value"
+                ),
+                f"'{self.where}.{self.name}.{StageParams.PARAM_NAME}'",
+                self.relpath,
+            )
+
+        suffix = to_str(resolved)
+        if not suffix:
+            format_and_raise(
+                ResolveError("matrix stage name cannot be empty"),
+                f"'{self.where}.{self.name}.{StageParams.PARAM_NAME}'",
+                self.relpath,
+            )
+
+        if JOIN in suffix:
+            format_and_raise(
+                ResolveError(
+                    f"matrix stage name cannot contain '{JOIN}'"
+                ),
+                f"'{self.where}.{self.name}.{StageParams.PARAM_NAME}'",
+                self.relpath,
+            )
+
+        return suffix
+
+    def _register_suffix(self, key: str, suffix: str) -> None:
+        if suffix in self._suffix_to_key:
+            format_and_raise(
+                ResolveError(
+                    f"matrix stage name '{suffix}' is already defined"
+                ),
+                f"'{self.where}.{self.name}.{StageParams.PARAM_NAME}'",
+                self.relpath,
+            )
+
+        self._generated_suffixes[key] = suffix
+        self._suffix_to_key[suffix] = key
 
 
 class TopDefinition:

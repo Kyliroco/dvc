@@ -79,8 +79,18 @@ PARAM_PSTAGE_NON_DEFAULT_SCHEMA = {str: [str]}
 
 VARS_SCHEMA = [str, dict]
 
-STAGE_DEFINITION = {
-    MATRIX_KWD: {str: vol.Any(str, list)},
+
+def either_or(primary, fallback, fallback_includes=None):
+    def validator(data):
+        schema = primary
+        if isinstance(data, Mapping) and set(fallback_includes or []) & data.keys():
+            schema = fallback
+        return vol.Schema(schema)(data)
+
+    return validator
+
+
+BASE_STAGE_DEFINITION = {
     vol.Required(StageParams.PARAM_CMD): vol.Any(str, list),
     vol.Optional(StageParams.PARAM_WDIR): str,
     vol.Optional(StageParams.PARAM_DEPS): [str],
@@ -95,15 +105,17 @@ STAGE_DEFINITION = {
     vol.Optional(StageParams.PARAM_PLOTS): [vol.Any(str, PLOT_PSTAGE_SCHEMA)],
 }
 
+MATRIX_STAGE_DEFINITION = {
+    **BASE_STAGE_DEFINITION,
+    MATRIX_KWD: {str: vol.Any(str, list)},
+    vol.Optional(StageParams.PARAM_NAME): str,
+}
 
-def either_or(primary, fallback, fallback_includes=None):
-    def validator(data):
-        schema = primary
-        if isinstance(data, Mapping) and set(fallback_includes or []) & data.keys():
-            schema = fallback
-        return vol.Schema(schema)(data)
-
-    return validator
+STAGE_DEFINITION = either_or(
+    BASE_STAGE_DEFINITION,
+    MATRIX_STAGE_DEFINITION,
+    [MATRIX_KWD],
+)
 
 
 PLOT_DEFINITION = {
